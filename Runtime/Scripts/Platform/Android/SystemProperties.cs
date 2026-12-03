@@ -8,10 +8,14 @@ namespace ClassVR.Platform.Android {
     /// <summary>
     /// Gets the string stored in persist.sys.locale
     /// </summary>
-    /// <returns>The system locale</returns>
+    /// <returns>The system locale, or null off Android</returns>
     public static string GetSysLocale() {
+#if !UNITY_EDITOR && UNITY_ANDROID
       var sysPropsClass = new AndroidJavaClass("com.classvr.cvr_unity_java.SystemProperties");
       return sysPropsClass.CallStatic<string>("getSysLocale");
+#else
+      return null;
+#endif
     }
   }
 }
