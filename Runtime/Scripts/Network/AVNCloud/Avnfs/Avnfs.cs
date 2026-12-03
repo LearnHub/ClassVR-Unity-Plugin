@@ -28,6 +28,16 @@ namespace ClassVR.Network.AvnCloud {
     private const string CacheSubdirectory = "avnfs";
     private const string PartialSuffix = ".part";
 
+    // Passed to every ConfigureAwait. False resumes the rest of a method on the thread pool. Nothing after
+    // the first await needs the main thread, and a test can then block on the Task without deadlocking
+    // the Unity synchronization context. A WebGL player has no thread pool to resume on, and must use
+    // the main thread.
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private const bool ContinueOnCapturedContext = true;
+#else
+    private const bool ContinueOnCapturedContext = false;
+#endif
+
     /// <summary>
     /// Gets a local copy of an AVNFS file, fetching it if not cached.
     /// <para>
@@ -120,8 +130,7 @@ namespace ClassVR.Network.AvnCloud {
 
     // The testable core. Takes the cache directory and the download behind the seam so it runs against a
     // temp folder and a fake in tests. verifyHash is false for the provider route, which has checked the
-    // hash already. Every await uses ConfigureAwait(false): nothing after the first await needs the main
-    // thread, and it lets a test block on the Task without deadlocking the Unity synchronization context.
+    // hash already.
     internal static async Task<string> GetFileAsync(AvnfsUri uri, AvnfsDownload download, bool verifyHash, string cacheDirectory, CancellationToken cancellationToken) {
       cancellationToken.ThrowIfCancellationRequested();
 
@@ -135,14 +144,14 @@ namespace ClassVR.Network.AvnCloud {
       // verified file is ever renamed to the hash.
       var partialPath = Path.Combine(cacheDirectory, uri.Hash + "." + Guid.NewGuid().ToString("N") + PartialSuffix);
       try {
-        var downloaded = await download(uri, partialPath, cancellationToken).ConfigureAwait(false);
+        var downloaded = await download(uri, partialPath, cancellationToken).ConfigureAwait(ContinueOnCapturedContext);
         // An aborted request reports as a failed one, so check the token before calling it a failure
         cancellationToken.ThrowIfCancellationRequested();
         if (!downloaded) {
           return null;
         }
 
-        if (!await IsIntact(partialPath, uri, verifyHash, cancellationToken).ConfigureAwait(false)) {
+        if (!await IsIntact(partialPath, uri, verifyHash, cancellationToken).ConfigureAwait(ContinueOnCapturedContext)) {
           return null;
         }
 
@@ -168,12 +177,12 @@ namespace ClassVR.Network.AvnCloud {
 
         var cancelled = new TaskCompletionSource<bool>();
         using (cancellationToken.Register(() => cancelled.TrySetResult(true))) {
-          if (await Task.WhenAny(copy, cancelled.Task).ConfigureAwait(false) != copy) {
+          if (await Task.WhenAny(copy, cancelled.Task).ConfigureAwait(ContinueOnCapturedContext) != copy) {
             _ = copy.ContinueWith(late => TryDelete(destinationPath), TaskScheduler.Default);
             return false;
           }
         }
-        return await copy.ConfigureAwait(false) != null;
+        return await copy.ConfigureAwait(ContinueOnCapturedContext) != null;
       };
     }
 
@@ -226,7 +235,7 @@ namespace ClassVR.Network.AvnCloud {
     // whole file again on the headset.
     private static async Task<bool> IsIntact(string path, AvnfsUri uri, bool verifyHash, CancellationToken cancellationToken) {
       if (verifyHash) {
-        var actualHash = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
+        var actualHash = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(ContinueOnCapturedContext);
         if (!string.Equals(actualHash, uri.Hash, StringComparison.Ordinal)) {
           Debug.LogError($"Avnfs: '{uri}' failed its integrity check: the downloaded content hashes to '{actualHash}'. Discarding it.");
           return false;
